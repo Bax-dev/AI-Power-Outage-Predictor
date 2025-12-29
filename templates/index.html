@@ -1,0 +1,208 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="chat-container">
+    {% if not model_loaded %}
+    <div class="message message-warning">
+        <div class="message-content">
+            <strong>Model Not Loaded</strong>
+            <p>Please train the model first:</p>
+            <ol>
+                <li>Run: <code>python data_generator.py</code></li>
+                <li>Run: <code>python train_model.py</code></li>
+            </ol>
+        </div>
+    </div>
+    {% endif %}
+    
+    <div class="message message-user">
+        <div class="message-content">
+            <h2>Predict Power Outage Probability</h2>
+            <form id="predictionForm" class="prediction-form">
+                <div class="form-row">
+                <div class="form-group">
+                    <label for="hour">Hour of Day (0-23)</label>
+                    <input type="number" id="hour" name="hour" min="0" max="23" 
+                           value="{{ current_hour }}" required>
+                    <small>Current: {{ current_time_formatted }}</small>
+                </div>
+                    
+                    <div class="form-group">
+                        <label for="day_of_week">Day of Week</label>
+                        <select id="day_of_week" name="day_of_week" required>
+                            <option value="0" {% if current_day == 0 %}selected{% endif %}>Monday</option>
+                            <option value="1" {% if current_day == 1 %}selected{% endif %}>Tuesday</option>
+                            <option value="2" {% if current_day == 2 %}selected{% endif %}>Wednesday</option>
+                            <option value="3" {% if current_day == 3 %}selected{% endif %}>Thursday</option>
+                            <option value="4" {% if current_day == 4 %}selected{% endif %}>Friday</option>
+                            <option value="5" {% if current_day == 5 %}selected{% endif %}>Saturday</option>
+                            <option value="6" {% if current_day == 6 %}selected{% endif %}>Sunday</option>
+                        </select>
+                    </div>
+                </div>
+                
+                <div class="form-group">
+                    <label for="location">Location (Optional)</label>
+                    <select id="location" name="location">
+                        <option value="">-- Select Location --</option>
+                    </select>
+                    <small>Leave empty for default location</small>
+                </div>
+                
+                <button type="submit" class="submit-button" {% if not model_loaded %}disabled{% endif %}>
+                    <span class="button-text">Predict Outage Probability</span>
+                    <span class="button-icon">→</span>
+                </button>
+            </form>
+        </div>
+    </div>
+    
+    <div id="resultContainer" class="message message-assistant" style="display: none;">
+        <div class="message-content">
+            <div class="result-section">
+                <div class="result-header">
+                    <div class="result-meta">
+                        <span class="result-time" id="resultTime"></span>
+                        <span class="result-location" id="resultLocation"></span>
+                    </div>
+                </div>
+                
+                <div class="probability-section">
+                    <div class="probability-value" id="probabilityValue"></div>
+                    <div class="risk-level" id="riskLevel"></div>
+                </div>
+                
+                <div class="risk-indicator">
+                    <div class="risk-bar-container">
+                        <div class="risk-bar" id="riskBar"></div>
+                    </div>
+                </div>
+                
+                <div class="prediction-summary">
+                    <div class="summary-item">
+                        <span class="summary-label">Predicted Outage:</span>
+                        <span class="summary-value" id="predictionStatus"></span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <div id="errorContainer" class="message message-error" style="display: none;">
+        <div class="message-content">
+            <strong>Error:</strong>
+            <span id="errorMessage"></span>
+        </div>
+    </div>
+</div>
+
+<div class="info-section">
+    <h2>How It Works</h2>
+    <div class="info-grid">
+        <div class="info-card">
+            <h3>Smart Features</h3>
+            <p>Considers time patterns, peak hours, weekends, seasons, and location factors</p>
+        </div>
+        <div class="info-card">
+            <h3>Real-Time</h3>
+            <p>Get instant predictions for any time and location combination</p>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    // Load locations on page load
+    document.addEventListener('DOMContentLoaded', function() {
+        fetch('/locations')
+            .then(response => response.json())
+            .then(data => {
+                const locationSelect = document.getElementById('location');
+                data.locations.forEach(location => {
+                    const option = document.createElement('option');
+                    option.value = location;
+                    option.textContent = location;
+                    locationSelect.appendChild(option);
+                });
+            });
+        
+        // Handle form submission
+        document.getElementById('predictionForm').addEventListener('submit', function(e) {
+            e.preventDefault();
+            makePrediction();
+        });
+    });
+    
+    function makePrediction() {
+        const form = document.getElementById('predictionForm');
+        const formData = new FormData(form);
+        
+        // Hide previous results
+        document.getElementById('resultContainer').style.display = 'none';
+        document.getElementById('errorContainer').style.display = 'none';
+        
+        // Show loading
+        const submitBtn = form.querySelector('button[type="submit"]');
+        const buttonText = submitBtn.querySelector('.button-text');
+        const originalText = buttonText.textContent;
+        buttonText.textContent = 'Predicting...';
+        submitBtn.disabled = true;
+        
+        fetch('/predict', {
+            method: 'POST',
+            body: formData
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (data.error) {
+                showError(data.error);
+            } else {
+                showResult(data);
+            }
+        })
+        .catch(error => {
+            showError('Network error: ' + error.message);
+        })
+        .finally(() => {
+            buttonText.textContent = originalText;
+            submitBtn.disabled = false;
+        });
+    }
+    
+    function showResult(data) {
+        // Format time using the formatted time from API
+        const timeStr = `${data.time_formatted || formatTime(data.hour)} on ${data.day_name}`;
+        
+        document.getElementById('resultTime').textContent = timeStr;
+        document.getElementById('resultLocation').textContent = data.location;
+        document.getElementById('probabilityValue').textContent = 
+            `${data.outage_probability_percent.toFixed(2)}%`;
+        document.getElementById('riskLevel').textContent = data.risk_level + ' Risk';
+        document.getElementById('riskLevel').className = 'risk-level risk-' + data.risk_level.toLowerCase().replace(' ', '-');
+        document.getElementById('predictionStatus').textContent = data.predicted_outage ? 'YES' : 'NO';
+        document.getElementById('predictionStatus').className = 'summary-value ' + (data.predicted_outage ? 'status-yes' : 'status-no');
+        
+        // Update risk bar
+        const riskBar = document.getElementById('riskBar');
+        riskBar.style.width = data.outage_probability_percent + '%';
+        riskBar.className = 'risk-bar risk-' + data.risk_level.toLowerCase().replace(' ', '-');
+        
+        // Show result container
+        document.getElementById('resultContainer').style.display = 'block';
+        document.getElementById('resultContainer').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+    
+    function showError(message) {
+        document.getElementById('errorMessage').textContent = message;
+        document.getElementById('errorContainer').style.display = 'block';
+    }
+    
+    function formatTime(hour) {
+        if (hour === 0) return "12am";
+        else if (hour < 12) return hour + "am";
+        else if (hour === 12) return "12pm";
+        else return (hour - 12) + "pm";
+    }
+</script>
+{% endblock %}
